@@ -11,11 +11,23 @@ Este documento mantiene el historial de versión unificada, fechas de actualizac
 
 | Versión Global | Fecha de Actualización | Estado General |
 | :---: | :---: | :---: |
-| **`v1.2.72`** | **16/11/2026** | En producción |
+| **`v1.2.74`** | **23/11/2026** | En producción |
 
 ---
 
 ## 📝 Historial de Modificaciones del Sistema
+
+### [v1.2.74] — 23/11/2026
+- **Módulos Afectados:** Protocolos y Canales (data.js), Visor General (app.js)
+- **Tipo de Cambio:** Mejora / Corrección
+- **Detalle de Cambios:**
+  - Aclarado ámbito universal del protocolo 2.1.6 para todas las reservas (directas, web, OTA, agencias y cualquier canal) en data.js y app.js
+
+### [v1.2.73] — 23/11/2026
+- **Módulos Afectados:** Protocolos y Canales (data.js), Visor General (app.js)
+- **Tipo de Cambio:** Mejora / Corrección
+- **Detalle de Cambios:**
+  - Actualizado protocolo 2.1.6 (Procedimiento obligatorio de cancelaciones y excepciones por fuerza mayor), añadido aviso en Comunicados, nota operativa en Booking.com/Canales y sinónimos de búsqueda
 
 ### [v1.2.72] — 16/11/2026
 - **Módulos Afectados:** Editor de Protocolos Spa (admin.js)

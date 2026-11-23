@@ -1704,6 +1704,9 @@ function loadProtocol(p, highlightText = '', skipScroll = false) {
                         <div style="background: #fee2e2; padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; color: #7f1d1d; display: inline-block; border: 1px solid #fca5a5;">
                             <strong><i class="fas fa-check-circle" style="margin-right:4px;"></i>Norma operativa:</strong> Si la reserva entra por un canal externo, primero se revisa el origen y se gestiona la modificación o cancelación desde dicho canal correcto.
                         </div>
+                        <div style="margin-top: 8px; font-size: 0.83rem; color: #7f1d1d;">
+                            <strong><i class="fas fa-gavel" style="margin-right:4px;"></i>Cancelaciones sin gastos y fuerza mayor (todas las reservas):</strong> Aplicable a reservas directas y de cualquier canal. Responder directamente al cliente o en la plataforma según lo contratado (sin consultar a Dirección en cancelaciones ordinarias). Solo ante posible fuerza mayor acreditada facilitar <strong>comunicaciones@hotelguadiana.es</strong> (<a href="#protocol/2.1.6" style="color:#991b1b; font-weight:700; text-decoration:underline;">Ver Protocolo 2.1.6</a>).
+                        </div>
                     </div>
                 </div>
 
@@ -2965,7 +2968,7 @@ async function generateBotResponse(userInput) {
         'turno': ['noche', 'mañana', 'tarde', 'auditor'],
         'soulguest': ['soul', 'guest', 'enlace', 'link', 'precheckin', 'online'],
         'reserva': ['reservas', 'entran', 'entra', 'llegan', 'descarga'],
-        'cancelacion': ['cancelar', 'anular', 'noshow', 'no-show'],
+        'cancelacion': ['cancelar', 'anular', 'noshow', 'no-show', 'fuerza mayor', 'excepcion', 'excepciones', 'reembolsable', 'penalizacion', 'gastos', 'justificante'],
         'tarifa': ['precio', 'rate', 'nrf', 'bar', 'descuento']
     };
 
