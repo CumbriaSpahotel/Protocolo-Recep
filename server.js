@@ -1,8 +1,7 @@
 const express = require('express');
-const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
-const open = require('open');
+const vm = require('vm');
 const multer = require('multer');
 const nodemailer = require('nodemailer');
 const https = require('https');
@@ -32,7 +31,19 @@ const upload = multer({
     limits: { fileSize: 20 * 1024 * 1024 } // 20MB limit
 });
 
-app.use(cors());
+// Seguridad: solo las páginas servidas por este mismo servidor pueden usar la API. Sin esto,
+// cualquier web abierta en el navegador podría guardar o publicar cambios.
+app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+        let originHost = null;
+        try { originHost = new URL(origin).host; } catch (e) {}
+        if (originHost !== req.headers.host) {
+            return res.status(403).json({ success: false, message: 'Origen no permitido' });
+        }
+    }
+    next();
+});
 app.use(express.json({limit: '50mb'}));
 
 // Cargar variables de entorno desde .env si existe
@@ -51,6 +62,43 @@ function loadEnv() {
 loadEnv();
 
 // Define API routes FIRST, then static files to avoid path collisions
+const DATA_FILE = path.join(__dirname, 'data.js');
+const COMMENTS_FILE = path.join(__dirname, 'comments_internal.json');
+
+// Escribe en un temporal y lo renombra: un corte a mitad no deja el archivo incompleto
+function writeFileAtomic(filePath, content) {
+    const tmpPath = `${filePath}.tmp`;
+    fs.writeFileSync(tmpPath, content, 'utf8');
+    fs.renameSync(tmpPath, filePath);
+}
+
+// Lee todas las variables de data.js ejecutándolo en un contexto aislado. Lanza un error si está dañado.
+function readDataFile() {
+    const code = fs.readFileSync(DATA_FILE, 'utf-8').replace(/^\uFEFF/, '');
+    const names = ['channels_config', 'protocols_data', 'navigation_config', 'home_config', 'cloud_config', 'menus_data', 'security_config', 'spa_navigation_config'];
+    const pick = names.map(n => `${n}: typeof ${n} === 'undefined' ? null : ${n}`).join(', ');
+    return JSON.parse(vm.runInNewContext(`${code}\n;JSON.stringify({ ${pick} })`, {}, { timeout: 5000 }));
+}
+
+function readComments() {
+    return fs.existsSync(COMMENTS_FILE) ? JSON.parse(fs.readFileSync(COMMENTS_FILE, 'utf-8')) : [];
+}
+
+function newCommentId(comments) {
+    return comments.reduce((max, c) => Math.max(max, Number(c.id) || 0), Date.now() - 1) + 1;
+}
+
+// comments.js es público: solo lleva los comentarios autorizados
+function saveComments(comments) {
+    writeFileAtomic(COMMENTS_FILE, JSON.stringify(comments, null, 2));
+    const approved = comments.filter(c => c.status === 'approved');
+    writeFileAtomic(path.join(__dirname, 'comments.js'), `const comments_data = ${JSON.stringify(approved, null, 2)};\n`);
+}
+
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 app.get('/api/repo-status', (req, res) => {
     try {
         const { execSync } = require('child_process');
@@ -87,36 +135,23 @@ app.post('/api/save', (req, res) => {
         // ====================================================================
         let existing = { channels: [], protocols: [], nav: {}, home: {}, cloud: { scriptUrl: '', sheetId: '', geminiApiKey: '' }, menus: [], security: { adminEmails: ['nataliohoteles@gmail.com'], rules: [{ section: '*', label: 'Plataforma General (Recepción)', accessKey: 'Recep2026!', allowedEmails: ['hcumbri@gmail.com', 'hotelguad@gmail.com', 'comunicaciones@hotelguadiana.es'] }, { section: '5.2', label: 'Cumbria Bienestar (Spa)', accessKey: 'Spa2026!', allowedEmails: ['cumbriaspa@gmail.com'] }], googleClientId: '', microsoftClientId: '', guestPasses: [] }, spaNav: [] };
         
-        const dataFilePath = path.join(__dirname, 'data.js');
-        if (fs.existsSync(dataFilePath)) {
+        if (fs.existsSync(DATA_FILE)) {
+            let stored;
             try {
-                // CRITICAL: Strip UTF-8 BOM if present to avoid JSON.parse failures
-                let fileContent = fs.readFileSync(dataFilePath, 'utf-8');
-                if (fileContent.charCodeAt(0) === 0xFEFF) {
-                    fileContent = fileContent.slice(1);
-                    console.warn('⚠️ BOM detectado en data.js y eliminado para lectura correcta');
-                }
-                const extractVar = (varName) => {
-                    const regex = new RegExp(`(?:var|const|let)\\s+${varName}\\s*=\\s*([\\s\\S]*?);\\s*(?:(?:var|const|let)\\s|$)`, 'm');
-                    const match = fileContent.match(regex);
-                    if (match && match[1]) {
-                        try { return JSON.parse(match[1].trim()); } catch(e) {
-                            try { return require('vm').runInNewContext('(' + match[1].trim() + ')'); } catch(e2) { return null; }
-                        }
-                    }
-                    return null;
-                };
-                existing.channels = extractVar('channels_config') || [];
-                existing.protocols = extractVar('protocols_data') || [];
-                existing.nav = extractVar('navigation_config') || {};
-                existing.home = extractVar('home_config') || {};
-                existing.cloud = extractVar('cloud_config') || { scriptUrl: '', sheetId: '', geminiApiKey: '' };
-                existing.menus = extractVar('menus_data') || [];
-                existing.security = extractVar('security_config') || existing.security;
-                existing.spaNav = extractVar('spa_navigation_config') || [];
+                stored = readDataFile();
             } catch (parseErr) {
-                console.warn('⚠️ Error parseando data.js:', parseErr.message);
+                // No seguir: se sobrescribiría data.js con secciones vacías
+                console.error('❌ data.js no se puede leer; guardado cancelado:', parseErr.message);
+                return res.status(500).json({ success: false, message: 'data.js está dañado y no se ha modificado para no perder datos. Detalle: ' + parseErr.message });
             }
+            existing.channels = stored.channels_config || [];
+            existing.protocols = stored.protocols_data || [];
+            existing.nav = stored.navigation_config || {};
+            existing.home = stored.home_config || {};
+            existing.cloud = stored.cloud_config || existing.cloud;
+            existing.menus = stored.menus_data || [];
+            existing.security = stored.security_config || existing.security;
+            existing.spaNav = stored.spa_navigation_config || [];
         }
         
         const defaultSpaNav = [
@@ -130,7 +165,9 @@ app.post('/api/save', (req, res) => {
         let protocols = isSet(data.protocols) ? data.protocols : existing.protocols;
         if (Array.isArray(existing.protocols) && existing.protocols.length > 0 && Array.isArray(protocols)) {
             const incomingSections = new Set(protocols.map(p => String(p.section)));
-            const missing = existing.protocols.filter(p => !incomingSections.has(String(p.section)));
+            // Las secciones renumeradas a propósito desde el panel no se recuperan
+            const removed = new Set((Array.isArray(data.removedSections) ? data.removedSections : []).map(String));
+            const missing = existing.protocols.filter(p => !incomingSections.has(String(p.section)) && !removed.has(String(p.section)));
             if (missing.length > 0) {
                 console.warn(`🛡️ Preservando ${missing.length} protocolos existentes ausentes en la petición:`, missing.map(m => m.section));
                 protocols = [...protocols, ...missing];
@@ -192,7 +229,7 @@ app.post('/api/save', (req, res) => {
         jsContent += 'var spa_navigation_config = ' + JSON.stringify(spaNav, null, 2) + ';\n\n';
 
         // Write without BOM - always use plain UTF-8
-        fs.writeFileSync(dataFilePath, jsContent, { encoding: 'utf8' });
+        writeFileAtomic(DATA_FILE, jsContent);
 
         // Compilar Tailwind CSS en segundo plano tras actualizar data.js
         try {
@@ -258,15 +295,15 @@ async function sendCommentNotification(comment, pTitle) {
         html: `
             <div style="font-family: sans-serif; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
                 <h2 style="color: #0a6aa1;">Nuevo Comentario Recibido</h2>
-                <p>Se ha recibido un nuevo comentario para el protocolo: <strong>${pTitle}</strong></p>
+                <p>Se ha recibido un nuevo comentario para el protocolo: <strong>${escapeHtml(pTitle)}</strong></p>
                 <hr style="border: none; border-top: 1px solid #eee;">
-                <p><strong>Autor:</strong> ${comment.author}</p>
+                <p><strong>Autor:</strong> ${escapeHtml(comment.author)}</p>
                 <p><strong>Comentario:</strong></p>
                 <div style="background: #f9f9f9; padding: 15px; border-radius: 5px; font-style: italic;">
-                    "${comment.text}"
+                    "${escapeHtml(comment.text)}"
                 </div>
                 <p style="margin-top: 20px;">
-                    <a href="http://localhost:3000/admin.html" style="background: #0a6aa1; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Ir al Panel de Administración</a>
+                    <a href="http://localhost:3001/admin.html" style="background: #0a6aa1; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Ir al Panel de Administración</a>
                 </p>
             </div>
         `
@@ -284,12 +321,7 @@ async function sendCommentNotification(comment, pTitle) {
 
 app.get('/api/comments/all', (req, res) => {
     try {
-        const commentsFile = path.join(__dirname, 'comments_internal.json');
-        if (!fs.existsSync(commentsFile)) {
-            return res.json([]);
-        }
-        const data = JSON.parse(fs.readFileSync(commentsFile, 'utf-8'));
-        res.json(data);
+        res.json(readComments());
     } catch (e) {
         res.status(500).json({ success: false, message: e.message });
     }
@@ -298,14 +330,13 @@ app.get('/api/comments/all', (req, res) => {
 app.post('/api/comments/submit', (req, res) => {
     try {
         const { pId, pTitle, author, text } = req.body;
-        const commentsFile = path.join(__dirname, 'comments_internal.json');
-        let comments = [];
-        if (fs.existsSync(commentsFile)) {
-            comments = JSON.parse(fs.readFileSync(commentsFile, 'utf-8'));
+        if (!String(author || '').trim() || !String(text || '').trim()) {
+            return res.status(400).json({ success: false, message: 'Faltan el autor o el texto del comentario' });
         }
+        const comments = readComments();
 
         const newComment = {
-            id: Date.now(),
+            id: newCommentId(comments),
             pId,
             pTitle,
             author,
@@ -316,7 +347,7 @@ app.post('/api/comments/submit', (req, res) => {
         };
 
         comments.push(newComment);
-        fs.writeFileSync(commentsFile, JSON.stringify(comments, null, 2), 'utf-8');
+        saveComments(comments);
         
         // Notify by email
         sendCommentNotification(newComment, pTitle);
@@ -330,12 +361,7 @@ app.post('/api/comments/submit', (req, res) => {
 app.post('/api/comments/moderate', (req, res) => {
     try {
         const { commentId, action, replyText } = req.body;
-        const commentsFile = path.join(__dirname, 'comments_internal.json');
-        if (!fs.existsSync(commentsFile)) {
-            return res.status(404).json({ success: false, message: 'No hay comentarios' });
-        }
-
-        let comments = JSON.parse(fs.readFileSync(commentsFile, 'utf-8'));
+        const comments = readComments();
         const index = comments.findIndex(c => c.id === commentId);
 
         if (index === -1) {
@@ -353,12 +379,7 @@ app.post('/api/comments/moderate', (req, res) => {
             comments[index].status = 'rejected';
         }
 
-        fs.writeFileSync(commentsFile, JSON.stringify(comments, null, 2), 'utf-8');
-
-        // Update the public comments.js file with only approved comments
-        const approvedComments = comments.filter(c => c.status === 'approved');
-        const jsContent = `const comments_data = ${JSON.stringify(approvedComments, null, 2)};\n`;
-        fs.writeFileSync(path.join(__dirname, 'comments.js'), jsContent, 'utf-8');
+        saveComments(comments);
 
         res.json({ success: true, message: 'Operación realizada correctamente' });
     } catch (e) {
@@ -370,14 +391,13 @@ app.post('/api/comments/moderate', (req, res) => {
 app.post('/api/comments/create-manual', (req, res) => {
     try {
         const { pId, pTitle, author, text, date } = req.body;
-        const commentsFile = path.join(__dirname, 'comments_internal.json');
-        let comments = [];
-        if (fs.existsSync(commentsFile)) {
-            comments = JSON.parse(fs.readFileSync(commentsFile, 'utf-8'));
+        if (!String(author || '').trim() || !String(text || '').trim()) {
+            return res.status(400).json({ success: false, message: 'Faltan el autor o el texto del comentario' });
         }
+        const comments = readComments();
 
         const newComment = {
-            id: Date.now(),
+            id: newCommentId(comments),
             pId,
             pTitle,
             author,
@@ -388,12 +408,7 @@ app.post('/api/comments/create-manual', (req, res) => {
         };
 
         comments.push(newComment);
-        fs.writeFileSync(commentsFile, JSON.stringify(comments, null, 2), 'utf-8');
-
-        // Update public file
-        const approvedComments = comments.filter(c => c.status === 'approved');
-        const jsContent = `const comments_data = ${JSON.stringify(approvedComments, null, 2)};\n`;
-        fs.writeFileSync(path.join(__dirname, 'comments.js'), jsContent, 'utf-8');
+        saveComments(comments);
 
         res.json({ success: true, message: 'Comentario registrado manualmente y publicado' });
     } catch (e) {
@@ -432,7 +447,8 @@ app.post('/api/publish', (req, res) => {
             exec(pull, { cwd: __dirname }, (pullErr, pullStdout, pullStderr) => {
                 if (pullErr) {
                     console.error(`❌ Error en Git Pull: ${pullStderr || pullErr.message}`);
-                    return res.status(500).json({ success: false, message: 'Error sincronizando con GitHub (Pull). Prueba de nuevo en unos segundos: ' + (pullStderr || pullErr.message) });
+                    // Deshacer el rebase a medias; si no, bloquearía las siguientes publicaciones
+                    return exec('git rebase --abort', { cwd: __dirname }, () => res.status(500).json({ success: false, message: 'Error sincronizando con GitHub (Pull). Prueba de nuevo en unos segundos: ' + (pullStderr || pullErr.message) }));
                 }
 
                 // Intentar el push
@@ -450,45 +466,70 @@ app.post('/api/publish', (req, res) => {
 });
 
 // Proxy para sincronización con Google Sheets (evita CORS desde localhost)
-app.get('/api/sync-cloud', async (req, res) => {
-    const targetUrl = req.query.url;
-    if (!targetUrl) {
-        return res.status(400).json({ success: false, message: 'Falta el parámetro url' });
+const SYNC_START_HOSTS = ['script.google.com', 'docs.google.com'];
+const isGoogleHost = (host) => /(^|\.)(google\.com|googleusercontent\.com)$/.test(host);
+
+function fetchGoogle(url, redirectsLeft = 5) {
+    return new Promise((resolve, reject) => {
+        const target = new URL(url);
+        if (target.protocol !== 'https:' || !isGoogleHost(target.hostname)) {
+            return reject(new Error('Redirección no permitida'));
+        }
+        https.get(target, { headers: { 'Accept': 'application/json, text/csv, text/plain' } }, (response) => {
+            const { statusCode, headers } = response;
+            if (statusCode >= 300 && statusCode < 400 && headers.location) {
+                response.resume();
+                if (redirectsLeft === 0) return reject(new Error('Demasiadas redirecciones'));
+                return resolve(fetchGoogle(new URL(headers.location, target).href, redirectsLeft - 1));
+            }
+            response.setEncoding('utf8');
+            let body = '';
+            response.on('data', chunk => body += chunk);
+            response.on('end', () => {
+                if (statusCode !== 200) return reject(new Error(`Google respondió con el código ${statusCode}`));
+                resolve({ body, contentType: headers['content-type'] || '' });
+            });
+        }).on('error', reject);
+    });
+}
+
+// CSV completo: admite comas, comillas y saltos de línea dentro de un campo
+function parseCSV(csv) {
+    const rows = [];
+    let row = [], field = '', quoted = false;
+    for (let i = 0; i < csv.length; i++) {
+        const ch = csv[i];
+        if (quoted) {
+            if (ch === '"' && csv[i + 1] === '"') { field += '"'; i++; }
+            else if (ch === '"') quoted = false;
+            else field += ch;
+        } else if (ch === '"') quoted = true;
+        else if (ch === ',') { row.push(field); field = ''; }
+        else if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+        else if (ch !== '\r') field += ch;
     }
-    if (!targetUrl.startsWith('https://script.google.com/')) {
+    if (field || row.length) { row.push(field); rows.push(row); }
+
+    const headers = (rows.shift() || []).map(h => h.trim());
+    return rows.filter(r => r.some(v => v.trim())).map(r => {
+        const obj = {};
+        headers.forEach((h, i) => { obj[h === 'timestamp' ? 'date' : h] = (r[i] || '').trim(); });
+        return obj;
+    });
+}
+
+app.get('/api/sync-cloud', async (req, res) => {
+    let target;
+    try { target = new URL(req.query.url); } catch (e) {
+        return res.status(400).json({ success: false, message: 'Falta el parámetro url o no es válido' });
+    }
+    if (target.protocol !== 'https:' || !SYNC_START_HOSTS.includes(target.hostname)) {
         return res.status(403).json({ success: false, message: 'URL no permitida' });
     }
     try {
-        const fetchData = (url) => new Promise((resolve, reject) => {
-            const client = url.startsWith('https') ? https : http;
-            client.get(url, { headers: { 'Accept': 'application/json, text/csv, text/plain' } }, (response) => {
-                if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
-                    return resolve(fetchData(response.headers.location));
-                }
-                let data = '';
-                response.on('data', chunk => data += chunk);
-                response.on('end', () => {
-                    try { resolve(JSON.parse(data)); } 
-                    catch(e) { 
-                        if (data.includes(',') && data.includes('\n')) resolve(parseCSV(data));
-                        else reject(new Error('Formato no válido'));
-                    }
-                });
-            }).on('error', reject);
-        });
-
-        function parseCSV(csv) {
-            const lines = csv.split(/\r?\n/).filter(line => line.trim());
-            if (lines.length < 2) return [];
-            const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
-            return lines.slice(1).map(line => {
-                const values = line.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/).map(v => v.trim().replace(/^"|"$/g, ''));
-                const obj = {};
-                headers.forEach((h, i) => { obj[h === 'timestamp' ? 'date' : h] = values[i]; });
-                return obj;
-            });
-        }
-        res.json(await fetchData(targetUrl));
+        const { body, contentType } = await fetchGoogle(target.href);
+        if (contentType.includes('text/csv')) return res.json(parseCSV(body));
+        try { return res.json(JSON.parse(body)); } catch (e) { throw new Error('Formato no válido'); }
     } catch (e) {
         res.status(502).json({ success: false, message: e.message });
     }

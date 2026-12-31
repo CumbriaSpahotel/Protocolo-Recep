@@ -1,7 +1,7 @@
 const https = require('https');
 
 // Load API key from env
-const apiKey = 'AIzaSyANpWx03TEwiC6Y-5beW81wPlsEkOdKTls';
+const apiKey = process.env.GEMINI_API_KEY;
 
 const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`;
 

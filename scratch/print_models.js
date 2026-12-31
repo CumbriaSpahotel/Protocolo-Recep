@@ -1,5 +1,5 @@
 const https = require('https');
-const apiKey = 'AIzaSyANpWx03TEwiC6Y-5beW81wPlsEkOdKTls';
+const apiKey = process.env.GEMINI_API_KEY;
 
 function fetchModels(pageToken = '') {
     const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}${pageToken ? '&pageToken=' + pageToken : ''}`;

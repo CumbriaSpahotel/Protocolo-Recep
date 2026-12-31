@@ -22,8 +22,8 @@ echo [INFO] Iniciando servidor en el puerto 3001...
 echo [INFO] Abriendo navegador en:
 echo   - http://localhost:3001/admin.html
 echo   - http://localhost:3001/index.html
-start http://localhost:3001/admin.html
-start http://localhost:3001/index.html
+:: El navegador se abre 2 segundos despues, cuando el servidor ya responde
+start "" /min cmd /c "timeout /t 2 /nobreak >nul & start http://localhost:3001/admin.html & start http://localhost:3001/index.html"
 node server.js
 
 :: Si se cierra, dejamos la ventana abierta para ver el error

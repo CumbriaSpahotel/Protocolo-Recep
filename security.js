@@ -341,7 +341,7 @@
         const displayVal = visible ? '' : 'none';
         const nav = document.querySelector('.top-nav');
         const side = document.querySelector('.sidebar-col');
-        const botBtn = document.getElementById('chatbot-toggle-btn');
+        const botBtn = document.getElementById('chatbot-trigger');
         const botBox = document.getElementById('chatbot-container');
         if (nav) nav.style.display = displayVal;
         if (side) side.style.display = displayVal;
@@ -556,7 +556,7 @@
     function generateGuestCode() {
         const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
         let out = 'INV-';
-        for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
+        crypto.getRandomValues(new Uint32Array(6)).forEach(n => { out += chars[n % chars.length]; });
         return out;
     }
 

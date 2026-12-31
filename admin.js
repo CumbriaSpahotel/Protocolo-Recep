@@ -575,7 +575,7 @@ function selectFileAndUpload() {
 
         try {
             // Determine API URL based on environment
-            const uploadUrl = window.location.protocol === 'file:' ? 'http://localhost:3000/api/upload' : '/api/upload';
+            const uploadUrl = window.location.protocol === 'file:' ? 'http://localhost:3001/api/upload' : '/api/upload';
             
             const response = await fetch(uploadUrl, {
                 method: 'POST',
@@ -1297,7 +1297,7 @@ function initAdmin() {
                 btnPublish.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Publicando...';
                 
                 const publishUrl = window.location.protocol === 'file:'
-                    ? 'http://localhost:3000/api/publish'
+                    ? 'http://localhost:3001/api/publish'
                     : `${window.location.origin}/api/publish`;
                 
                 fetch(publishUrl, { method: 'POST' })
@@ -2749,6 +2749,7 @@ function syncProtocolsWithNewIds(idMap) {
     adminProtocols.forEach(p => {
         const oldSection = p.section;
         if (!oldSection) return;
+        markSectionRemoved(oldSection); // saveToServer descarta las que sigan en uso
 
         // 1. Verificar si la sección exacta ha cambiado (ej: 5.3 -> 4.3)
         if (idMap[oldSection]) {
@@ -2915,6 +2916,10 @@ function saveProtocol() {
         return;
     }
 
+    const previousSection = editingIndex !== -1 ? adminProtocols[editingIndex].section : null;
+    const duplicate = section && section !== previousSection && adminProtocols.find((item, i) => i !== editingIndex && item.section === section);
+    if (duplicate && !confirm(`La sección ${section} ya la usa "${duplicate.title}".\n\n¿Guardar de todas formas con el número repetido?`)) return;
+
     const now = new Date().toISOString();
     let publishedDate = now;
     let updatedDate = now;
@@ -2963,7 +2968,11 @@ function saveProtocol() {
     if (editingIndex === -1) {
         adminProtocols.unshift(p);
     } else {
-        adminProtocols[editingIndex] = p;
+        // Conservar los campos que el editor no muestra (oculto, anulado, info_html, id...).
+        // La imagen y el vídeo antiguos ya están incluidos en la lista "media".
+        const { image_url, image_caption, video_url, video_caption, ...previous } = adminProtocols[editingIndex];
+        adminProtocols[editingIndex] = { ...previous, ...p };
+        if (previous.section !== section) markSectionRemoved(previous.section);
     }
 
     // Si es un protocolo del Spa y se ha elegido un menú/subcarpeta de Spa en #edit-category, asignarlo en spa_navigation_config
@@ -3030,6 +3039,13 @@ function saveProtocol() {
     saveToServer(adminProtocols, undefined, typeof home_config !== 'undefined' ? home_config : undefined);
 }
 
+// Secciones que han dejado de existir al renumerar. El servidor recupera los protocolos que
+// faltan en la petición como medida de seguridad; sin este aviso, duplicaría los renumerados.
+const removedSections = new Set();
+function markSectionRemoved(section) {
+    if (section) removedSections.add(String(section));
+}
+
 function saveToServer(protocolsData, navData, homeData) {
     // Collect all configs, falling back to editor values if not previously saved globally
     let finalNav = navData || (typeof navigation_config !== 'undefined' ? navigation_config : undefined);
@@ -3042,8 +3058,10 @@ function saveToServer(protocolsData, navData, homeData) {
         try { finalHome = JSON.parse(document.getElementById('edit-home-json').value); } catch(e) {}
     }
 
+    const currentSections = new Set(adminProtocols.map(p => String(p.section)));
     const payload = {
         protocols: protocolsData !== undefined ? protocolsData : undefined,
+        removedSections: [...removedSections].filter(s => !currentSections.has(s)),
         navConfig: finalNav,
         homeConfig: finalHome,
         channelsConfig: (typeof window.channels_config !== 'undefined') ? window.channels_config : undefined,
@@ -3059,7 +3077,7 @@ function saveToServer(protocolsData, navData, homeData) {
     }
 
     const saveUrl = window.location.protocol === 'file:' 
-        ? 'http://localhost:3000/api/save'
+        ? 'http://localhost:3001/api/save'
         : `${window.location.origin}/api/save`;
 
     fetch(saveUrl, {
@@ -3070,6 +3088,7 @@ function saveToServer(protocolsData, navData, homeData) {
     .then(res => res.json())
     .then(data => {
         if (data.success) {
+            if (payload.protocols) payload.removedSections.forEach(s => removedSections.delete(s));
             showToast('✅ Cambios y fecha de revisión guardados');
         } else {
             alert('Error guardando en el servidor: ' + data.message);
@@ -3086,6 +3105,10 @@ function saveToServer(protocolsData, navData, homeData) {
 
 function showDownloadPrompt(payload) {
     let newContent = '';
+    if (payload.channelsConfig) newContent += "var channels_config = " + JSON.stringify(payload.channelsConfig, null, 2) + ";\n\n";
+    if (typeof cloud_config !== 'undefined') newContent += "var cloud_config = " + JSON.stringify({ ...cloud_config, geminiApiKey: '' }, null, 2) + ";\n\n";
+    if (typeof menus_data !== 'undefined') newContent += "const menus_data = " + JSON.stringify(menus_data, null, 2) + ";\n\n";
+    if (!payload.protocols) payload.protocols = adminProtocols;
     if (payload.protocols) newContent += "const protocols_data = " + JSON.stringify(payload.protocols, null, 2) + ";\n\n";
     if (payload.navConfig) newContent += "const navigation_config = " + JSON.stringify(payload.navConfig, null, 2) + ";\n\n";
     if (payload.homeConfig) newContent += "const home_config = " + JSON.stringify(payload.homeConfig, null, 2) + ";\n\n";
@@ -3601,11 +3624,11 @@ function renderCommentPage(filtered) {
         
         tr.innerHTML = `
             <td style="font-size: 0.8rem; color: #666; white-space:nowrap;">${new Date(c.date).toLocaleDateString('es-ES', {day:'2-digit',month:'short',year:'numeric'})}<br><span style="font-size:0.72rem; color:#bbb;">${new Date(c.date).toLocaleTimeString('es-ES', {hour:'2-digit',minute:'2-digit'})}</span></td>
-            <td><span style="font-size:0.75rem; color:#0a6aa1; font-weight:700; font-family:monospace;">${c.pId}</span><br><strong style="font-size:0.85rem;">${c.pTitle || 'Protocolo'}</strong></td>
-            <td><i class="fas fa-user-circle" style="color:#0a6aa1;"></i> <strong>${c.author}</strong></td>
+            <td><span style="font-size:0.75rem; color:#0a6aa1; font-weight:700; font-family:monospace;">${escapeHtml(c.pId)}</span><br><strong style="font-size:0.85rem;">${escapeHtml(c.pTitle || 'Protocolo')}</strong></td>
+            <td><i class="fas fa-user-circle" style="color:#0a6aa1;"></i> <strong>${escapeHtml(c.author)}</strong></td>
             <td style="max-width: 280px;">
-                <div style="font-size: 0.88rem; color:#333;">${c.text}</div>
-                ${c.reply ? `<div style="margin-top: 8px; padding: 7px 10px; background: #eef7ff; border-left: 3px solid #0a6aa1; border-radius:4px; font-size: 0.82rem;"><strong style="color:#0a6aa1;"><i class="fas fa-reply"></i> Admin:</strong> ${c.reply}</div>` : ''}
+                <div style="font-size: 0.88rem; color:#333; white-space:pre-line;">${escapeHtml(c.text)}</div>
+                ${c.reply ? `<div style="margin-top: 8px; padding: 7px 10px; background: #eef7ff; border-left: 3px solid #0a6aa1; border-radius:4px; font-size: 0.82rem;"><strong style="color:#0a6aa1;"><i class="fas fa-reply"></i> Admin:</strong> ${escapeHtml(c.reply)}</div>` : ''}
             </td>
             <td><span class="badge ${statusClass}" style="white-space:nowrap;">${statusText}</span></td>
             <td class="actions-cell" style="display: flex; gap: 5px; flex-wrap: wrap; align-items:center;">
@@ -3828,14 +3851,8 @@ window.saveCloudConfig = async () => {
     }
     
     try {
-        const payload = {
-            cloudConfig: cloud_config,
-            protocols: typeof protocols_data !== 'undefined' ? protocols_data : (typeof adminProtocols !== 'undefined' && adminProtocols.length ? adminProtocols : []),
-            channelsConfig: typeof channels_config !== 'undefined' ? window.channels_config : [],
-            navConfig: typeof navigation_config !== 'undefined' ? navigation_config : {},
-            homeConfig: typeof home_config !== 'undefined' ? home_config : {},
-            menusConfig: typeof menus_data !== 'undefined' ? menus_data : []
-        };
+        // El servidor conserva todo lo que no se envía
+        const payload = { cloudConfig: cloud_config };
         
         const res = await fetch('/api/save', {
             method: 'POST',
@@ -3845,6 +3862,8 @@ window.saveCloudConfig = async () => {
         if (res.ok) {
             showToast('✅ Configuración guardada correctamente');
             toggleCloudConfig();
+        } else {
+            showToast('❌ El servidor no pudo guardar la configuración');
         }
     } catch (e) {
         showToast('❌ Error guardando configuración');
@@ -3865,7 +3884,7 @@ async function syncCloudComments() {
     btn.disabled = true;
 
     try {
-        const baseUrl = window.location.protocol === 'file:' ? 'http://localhost:3000' : window.location.origin;
+        const baseUrl = window.location.protocol === 'file:' ? 'http://localhost:3001' : window.location.origin;
         
         let cloudData = null;
         let methodUsed = 'Proxy JSON';
@@ -4825,7 +4844,7 @@ document.addEventListener('DOMContentLoaded', () => {
             SISTEMA EN MODO LECTURA (ARCHIVO LOCAL). 
             <span style="font-weight: normal; margin-left: 10px;">
                 Para gestionar comentarios y multimedia, usa: 
-                <a href="http://localhost:3000/admin.html" style="color: #f1c40f; font-weight: bold; text-decoration: underline;">http://localhost:3000/admin.html</a> 
+                <a href="http://localhost:3001/admin.html" style="color: #f1c40f; font-weight: bold; text-decoration: underline;">http://localhost:3001/admin.html</a> 
                 (Ejecuta 'Abrir_Administrador.bat').
             </span>
         `;

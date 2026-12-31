@@ -209,6 +209,7 @@ function updateHotelButtons() {
 const CLOUD_GATEWAY_URL = 'https://script.google.com/macros/s/AKfycbytVnxql5WPL3eGZLjbLeE-ik2Ia6EAJP6O4DThs-A_H_pp4kad_oiv1NnEdwdoj-Oi/exec';
 
 let viewHistory = [{ type: 'home' }];
+let appReady = false; // true cuando initApp ha superado el control de acceso
 
 // Fallback configuration if not found in data.js
 const DEFAULT_CAT_MAP = {
@@ -358,10 +359,8 @@ function init() {
             }
         }
 
-        // Hash-based routing initialization
+        // Hash-based routing (inactivo hasta que initApp supere el control de acceso)
         window.addEventListener('hashchange', handleHashRouting);
-        // Delay routing slightly to ensure DOM is ready
-        setTimeout(handleHashRouting, 100);
 
         // Sort by modification date descending (most recently updated first)
         protocols.sort((a, b) => {
@@ -457,7 +456,7 @@ function initApp() {
     }
 
     // Alert Buttons Logic
-    const btnCritical = document.getElementById('btn-critical-errors');
+    const btnCritical = document.getElementById('btn-critical');
     const btnAnnouncements = document.getElementById('btn-announcements');
 
     if (btnCritical) {
@@ -520,6 +519,10 @@ function initApp() {
 
     // Initialize Chatbot
     initChatbot();
+
+    // Abrir el enlace directo (#protocol/..., #category/...) una vez autorizado
+    appReady = true;
+    handleHashRouting();
 }
 
 function renderNavigation() {
@@ -587,6 +590,7 @@ function renderNavigation() {
                 : `<i class="fas ${cat.icon}"></i>`;
             
             link.innerHTML = `${iconHtml} ${cat.name}`;
+            link.dataset.cat = id;
             
             // --- AUTOMATIC HIERARCHY DISCOVERY ---
             // 1. Find all relevant protocols for this category prefix (e.g., "1.")
@@ -789,6 +793,10 @@ function toggleHomeComponents(isHome) {
 }
 
 function renderHome() {
+    // Quitar de la URL el protocolo anterior, para que al recargar no se vuelva a abrir
+    if (appReady && window.location.hash) {
+        history.pushState(null, '', window.location.pathname + window.location.search);
+    }
     toggleHomeComponents(true);
     document.querySelector('.app-wrapper').classList.add('reading-mode');
     
@@ -1060,7 +1068,7 @@ function renderList(items, container, options = {}) {
         const rawContent = stripHtml(p.content);
         let excerpt = '';
         if (highlightText) {
-            const idx = rawContent.toLowerCase().indexOf(highlightText.toLowerCase());
+            const idx = rawContent.search(buildSearchRegex(highlightText));
             if (idx !== -1) {
                 const start = Math.max(0, idx - 80);
                 const end = Math.min(rawContent.length, start + 180);
@@ -1103,11 +1111,8 @@ function renderList(items, container, options = {}) {
         }
 
         let displayTitle = cleanTitle;
-        if (highlightText) {
-            const regex = new RegExp(`(${highlightText})`, 'gi');
-            displayTitle = displayTitle.replace(regex, '<span class="highlight">$1</span>');
-            excerpt = excerpt.replace(regex, '<span class="highlight">$1</span>');
-        }
+        if (highlightText) displayTitle = highlightHtml(displayTitle, highlightText);
+        excerpt = window.highlightText(excerpt, highlightText);
 
         let scope = p.source ? p.source : 'Ambos hoteles';
         if (scope === 'Ambos hoteles') scope = 'Sercotel Guadiana y Cumbria Spa & Hotel';
@@ -1135,17 +1140,7 @@ function renderList(items, container, options = {}) {
         
         item.addEventListener('click', () => {
             if (p.isChannel) {
-                // Find the "Canales de Venta" protocol (usually 2.1 or similar)
-                const channelProtocol = protocols.find(pr => pr.section === '2.1.0' || pr.section === '2.1');
-                if (channelProtocol) {
-                    viewHistory.push({ type: 'protocol', payload: channelProtocol });
-                    loadProtocol(channelProtocol);
-                    // Selection of the specific channel is handled by loadProtocol's logic if we pass the channel id
-                    setTimeout(() => {
-                        const tab = document.querySelector(`.channel-tab[data-id="${p.id}"]`);
-                        if (tab) tab.click();
-                    }, 100);
-                }
+                openChannel(p);
             } else {
                 viewHistory.push({ type: 'protocol', payload: p });
                 loadProtocol(p, highlightText);
@@ -1518,7 +1513,7 @@ function loadProtocol(p, highlightText = '', skipScroll = false) {
         return;
     }
 
-    let content = replaceGoogleDriveIframes(p.content);
+    let content = replaceGoogleDriveIframes(p.content) || '';
     
     // Si es un documento HTML completo, extraemos estilos y scripts para que el diseño funcione
     if (content && (content.includes('<html') || content.includes('<!DOCTYPE'))) {
@@ -1788,9 +1783,8 @@ function loadProtocol(p, highlightText = '', skipScroll = false) {
     else if (p.title.includes('🔴')) { statusEmoji = '🔴'; statusText = 'En proceso'; }
 
     if (highlightText) {
-        const regex = new RegExp(`(?<!<[^>]*>)(${highlightText})`, 'gi');
-        content = content.replace(regex, '<span class="highlight">$1</span>');
-        displayTitle = displayTitle.replace(new RegExp(`(${highlightText})`, 'gi'), '<span class="highlight">$1</span>');
+        content = highlightHtml(content, highlightText);
+        displayTitle = highlightHtml(displayTitle, highlightText);
     }
 
     // 3. Main Render Template
@@ -2125,7 +2119,9 @@ function goBack() {
     } else if (prevView.type === 'search') {
         handleSearch(prevView.query, false); // false to avoid stack push again
     } else if (prevView.type === 'alerts') {
-        renderAlertsList(prevView.category);
+        renderAlertsList(prevView.category, false);
+    } else if (prevView.type === 'protocol') {
+        loadProtocol(prevView.payload);
     } else {
         renderHome();
     }
@@ -2278,6 +2274,7 @@ function renderOperationalGuide() {
 }
 
 function handleSearch(query, pushHistory = true) {
+    query = String(query || '').trim();
     if (!query) return;
     
     document.querySelector('.app-wrapper').classList.remove('reading-mode');
@@ -2290,7 +2287,7 @@ function handleSearch(query, pushHistory = true) {
     toggleHomeComponents(false);
     mainColumn.innerHTML = `
         <div class="back-btn" onclick="goBack()"><i class="fas fa-arrow-left"></i> Volver al Inicio</div>
-        <h2 class="section-title"><i class="fas fa-search"></i> Resultados de búsqueda: "${query}"</h2>
+        <h2 class="section-title"><i class="fas fa-search"></i> Resultados de búsqueda: "${escapeHtml(query)}"</h2>
         <div id="posts-list" class="recent-posts-grid"></div>
         ${getLegalFooterHtml()}
     `;
@@ -2298,19 +2295,15 @@ function handleSearch(query, pushHistory = true) {
     const list = document.getElementById('posts-list');
     
     // Search in protocols
-    const protocolResults = protocols.filter(p => 
-        p.title.toLowerCase().includes(query.toLowerCase()) || 
-        stripHtml(p.content).toLowerCase().includes(query.toLowerCase()) ||
-        (p.section && p.section.toLowerCase().includes(query.toLowerCase()))
+    const protocolResults = protocols.filter(p =>
+        matchesSearch(`${p.section || ''} ${p.title} ${stripHtml(p.content)}`, query)
     );
 
     // Search in channels
     let channelResults = [];
     if (typeof channels_config !== 'undefined') {
-        channelResults = channels_config.filter(c => 
-            c.name.toLowerCase().includes(query.toLowerCase()) ||
-            (c.summary && c.summary.toLowerCase().includes(query.toLowerCase())) ||
-            (c.content && c.content.toLowerCase().includes(query.toLowerCase()))
+        channelResults = channels_config.filter(c =>
+            matchesSearch(`${c.name} ${stripHtml(c.summary)} ${stripHtml(c.content)}`, query)
         ).map(c => ({
             ...c,
             title: `[Canal] ${c.name}`,
@@ -2326,21 +2319,14 @@ function handleSearch(query, pushHistory = true) {
 }
 
 function stripHtml(html) {
-    const tmp = document.createElement("DIV");
-    tmp.innerHTML = html;
-    
-    // Remove style and script tags so their content doesn't appear in excerpts
-    const styles = tmp.querySelectorAll('style, script');
-    styles.forEach(s => s.remove());
-    
-    return tmp.textContent || tmp.innerText || "";
+    return htmlToText(html);
 }
 
 function renderSidebar() {
     if (typeof home_config === 'undefined') return;
 
     // 1. Update Alert Counts if elements exist
-    const btnCritical = document.getElementById('btn-critical-errors');
+    const btnCritical = document.getElementById('btn-critical');
     const btnAnnouncements = document.getElementById('btn-announcements');
 
     if (btnCritical && home_config.alerts?.critical_errors?.items) {
@@ -2387,7 +2373,9 @@ function renderSidebar() {
 
     // 3. Graphic Box Widget
     const graphicBox = document.querySelector('.graphic-box');
-    if (graphicBox && home_config.graphic_box) {
+    const box = home_config.graphic_box;
+    // Sin contenido configurado se conserva el texto por defecto de index.html
+    if (graphicBox && box && ((box.lines && box.lines.length) || box.custom_html)) {
         let boxHtml = `<h5>${home_config.graphic_box.title || ''}</h5>`;
         if (home_config.graphic_box.lines) {
             home_config.graphic_box.lines.forEach(line => {
@@ -2403,11 +2391,13 @@ function renderSidebar() {
     }
 }
 
-function renderAlertsList(type) {
+function renderAlertsList(type, pushHistory = true) {
     if (typeof home_config === 'undefined' || !home_config.alerts || !home_config.alerts[type]) {
         console.error('Alert configuration not found');
         return;
     }
+
+    if (pushHistory) viewHistory.push({ type: 'alerts', category: type });
 
     const alertConfig = home_config.alerts[type];
     document.querySelector('.app-wrapper').classList.add('reading-mode');
@@ -2506,7 +2496,6 @@ function renderAlertsList(type) {
     });
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    viewHistory.push({ type: 'alerts', category: type });
 }
 
 function formatDate(dateStr) {
@@ -2521,9 +2510,44 @@ function getRedirectedSection(sectionId) {
     return sectionId;
 }
 
+function safeDecode(value) {
+    try { return decodeURIComponent(value); } catch (e) { return value; }
+}
+
+function viewMatchesHash(view, hash) {
+    if (!view) return false;
+    if (view.type === 'protocol') return safeDecode(hash) === `protocol/${view.payload.section || view.payload.title}`;
+    if (view.type === 'category') return safeDecode(hash) === `category/${view.id}`;
+    return false;
+}
+
+// Abre la ficha de un canal dentro del protocolo "Canales de Venta Online"
+function openChannel(channel) {
+    const hub = protocols.find(pr => pr.section === '3.5' || pr.section === '2.1.0' || pr.section === '2.1');
+    if (!hub) return;
+    viewHistory.push({ type: 'protocol', payload: hub });
+    loadProtocol(hub, '', true);
+    setTimeout(() => {
+        if (window.showChannelDetail) window.showChannelDetail(channel.id);
+    }, 150);
+    const link = document.querySelector(`.nav-link[data-cat="${String(hub.section).split('.')[0]}"]`);
+    if (link) setActiveNav(link);
+}
+
 // Helper for Hash-based routing
 function handleHashRouting() {
+    if (!appReady) return; // Sin acceso autorizado no se muestra ningún contenido
+
     const hash = window.location.hash.slice(1);
+
+    // Si la vista ya está abierta (la propia app acaba de cambiar la URL) no hay nada que
+    // hacer; si es la anterior, se ha pulsado "Atrás" en el navegador.
+    if (hash && viewMatchesHash(viewHistory[viewHistory.length - 1], hash)) return;
+    if (hash && viewHistory.length > 1 && viewMatchesHash(viewHistory[viewHistory.length - 2], hash)) {
+        goBack();
+        return;
+    }
+
     if (!hash) {
         if (viewHistory.length > 1 && viewHistory[viewHistory.length - 1].type !== 'home') {
             viewHistory = [{ type: 'home' }];
@@ -2533,7 +2557,7 @@ function handleHashRouting() {
     }
 
     if (hash.startsWith('protocol/')) {
-        const pId = decodeURIComponent(hash.replace('protocol/', ''));
+        const pId = safeDecode(hash.replace('protocol/', ''));
         const targetId = getRedirectedSection(pId);
 
         // ── Special case: direct link to a channel (e.g. "Canal: BOOKING.COM") ──
@@ -2541,20 +2565,7 @@ function handleHashRouting() {
             const channelName = pId.replace('Canal: ', '').trim();
             const ch = channels_config.find(c => c.name === channelName);
             if (ch) {
-                // Load the channels hub protocol first (section 3.5 / 2.1)
-                const channelsProtocol = protocols.find(pr => pr.section === '3.5' || pr.section === '2.1.0' || pr.section === '2.1');
-                if (channelsProtocol) {
-                    viewHistory.push({ type: 'protocol', payload: channelsProtocol });
-                    loadProtocol(channelsProtocol, '', true);
-                    // Then auto-open the specific channel detail after the DOM renders
-                    setTimeout(() => {
-                        if (window.showChannelDetail) window.showChannelDetail(ch.id);
-                    }, 150);
-                    // Highlight nav tab for category 3 or 2
-                    const catId = String(channelsProtocol.section || '').split('.')[0];
-                    const link = document.querySelector(`.nav-link[data-cat="${catId}"]`);
-                    if (link) setActiveNav(link);
-                }
+                openChannel(ch);
                 return;
             }
         }
@@ -2570,6 +2581,15 @@ function handleHashRouting() {
             const link = document.querySelector(`.nav-link[data-cat="${catId}"]`);
             if (link) {
                 setActiveNav(link);
+            }
+        } else {
+            // El enlace apunta a una subsección sin protocolo propio (p. ej. 3.4): mostrar su listado
+            const category = getCatMap()[targetId.split('.')[0]];
+            const sub = category && category.subsections && category.subsections[targetId];
+            if (sub) {
+                const name = typeof sub === 'string' ? sub : (sub.name || targetId);
+                viewHistory.push({ type: 'category', id: targetId, name });
+                renderCategory(name, targetId);
             }
         }
 
@@ -2713,18 +2733,18 @@ function renderComments(pId) {
         html += '<div style="position: absolute; top: 0; left: 0; width: 4px; height: 100%; background: var(--accent-blue, #3b82f6);"></div>';
         html += '<div style="display: flex; justify-content: space-between; margin-bottom: 1rem; align-items: flex-start; flex-wrap: wrap; gap: 0.5rem;">';
         html += '<div style="display: flex; align-items: center; gap: 0.75rem;">';
-        html += '<div style="width: 32px; height: 32px; background: #eff6ff; color: var(--accent-blue, #3b82f6); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 0.9rem;">' + initial + '</div>';
-        html += '<strong style="color: #1e293b; font-size: 1.05rem; font-weight: 700;">' + authorStr + '</strong>';
+        html += '<div style="width: 32px; height: 32px; background: #eff6ff; color: var(--accent-blue, #3b82f6); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 0.9rem;">' + escapeHtml(initial) + '</div>';
+        html += '<strong style="color: #1e293b; font-size: 1.05rem; font-weight: 700;">' + escapeHtml(authorStr) + '</strong>';
         html += '</div>';
         html += '<span style="font-size: 0.75rem; color: #64748b; background: #f8fafc; border: 1px solid #e2e8f0; padding: 4px 10px; border-radius: 20px; font-weight: 600;"><i class="far fa-clock" style="margin-right: 4px;"></i> ' + dateStr + '</span>';
         html += '</div>';
-        html += '<div style="font-size: 0.95rem; color: #475569; line-height: 1.6; margin-left: 2.75rem;">' + textStr + '</div>';
+        html += '<div style="font-size: 0.95rem; color: #475569; line-height: 1.6; margin-left: 2.75rem; white-space: pre-line;">' + escapeHtml(textStr) + '</div>';
         
         if (c.reply) {
             html += '<div class="admin-reply" style="margin-top: 1.25rem; margin-left: 2.75rem; padding: 1rem 1.25rem; background: #f0fdf4; border-radius: 12px; font-size: 0.9rem; position: relative;">';
             html += '<div style="position: absolute; left: -8px; top: 1.5rem; width: 0; height: 0; border-top: 8px solid transparent; border-bottom: 8px solid transparent; border-right: 8px solid #f0fdf4;"></div>';
             html += '<div style="display: flex; align-items: center; gap: 0.5rem; font-weight: 800; color: #166534; margin-bottom: 0.5rem; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px;"><i class="fas fa-check-circle"></i> Respuesta de Administración</div>';
-            html += '<div style="color: #15803d; line-height: 1.5;">' + c.reply + '</div>';
+            html += '<div style="color: #15803d; line-height: 1.5; white-space: pre-line;">' + escapeHtml(c.reply) + '</div>';
             html += '</div>';
         }
         
@@ -2974,7 +2994,7 @@ async function generateBotResponse(userInput) {
 
     // FILTER FILLER WORDS
     const fillers = ['de', 'el', 'la', 'los', 'las', 'un', 'una', 'con', 'para', 'por', 'que', 'como', 'en', 'es', 'se', 'del', 'al', 'hay', 'son', 'qué', 'cómo', 'cuál'];
-    const words = input.split(/\s+/).filter(w => w.length > 1 && !fillers.includes(w));
+    const words = input.replace(/[¿?¡!,;:()"]|\.(?=\s|$)/g, ' ').split(/\s+/).filter(w => w.length > 1 && !fillers.includes(w));
 
     let searchTerms = [input, ...words];
     for (const [key, values] of Object.entries(synonymMap)) {
@@ -2984,6 +3004,7 @@ async function generateBotResponse(userInput) {
     }
     // Deduplicate
     searchTerms = [...new Set(searchTerms)];
+    const normalizedTerms = [...new Set(searchTerms.map(normalizeText))].filter(t => t.length >= 2);
     
     // ============================================================
     // GREETINGS — Friendly welcome
@@ -3052,16 +3073,16 @@ async function generateBotResponse(userInput) {
     // ============================================================
     // SEARCH IN PROTOCOLS + CHANNELS
     // ============================================================
-    const allProtocols = typeof protocols_data !== 'undefined' ? protocols_data : (typeof protocols !== 'undefined' ? protocols : []);
+    // Solo los protocolos visibles: ni ocultos, ni anulados, ni los del Portal Spa
+    const allProtocols = protocols;
     const matches = allProtocols.map(p => {
         let score = 0;
-        const title = (p.title || '').toLowerCase();
-        const section = (p.section || '').toLowerCase();
-        const content = (p.content || '').toLowerCase();
-        const infoHtml = (p.info_html || '').toLowerCase();
+        const title = normalizeText(p.title);
+        const section = normalizeText(p.section);
+        const content = normalizeText(htmlToText(p.content));
+        const infoHtml = normalizeText(htmlToText(p.info_html));
 
-        searchTerms.forEach(term => {
-            if (term.length < 2) return;
+        normalizedTerms.forEach(term => {
             if (title.includes(term)) score += 500;
             if (section.includes(term)) score += 1000;
             if (content.includes(term)) score += 20;
@@ -3074,14 +3095,13 @@ async function generateBotResponse(userInput) {
     const allChannels = typeof channels_config !== 'undefined' ? channels_config : [];
     const channelMatches = allChannels.map(ch => {
         let score = 0;
-        const name = (ch.name || '').toLowerCase();
-        const summary = (ch.summary || '').toLowerCase();
-        const content = (ch.content || '').toLowerCase();
-        const notes = (ch.notes || '').toLowerCase();
-        const htmlContent = (ch.htmlContent || '').toLowerCase();
+        const name = normalizeText(ch.name);
+        const summary = normalizeText(htmlToText(ch.summary));
+        const content = normalizeText(htmlToText(ch.content));
+        const notes = normalizeText(htmlToText(ch.notes));
+        const htmlContent = normalizeText(htmlToText(ch.htmlContent));
 
-        searchTerms.forEach(term => {
-            if (term.length < 2) return;
+        normalizedTerms.forEach(term => {
             if (name.includes(term)) score += 1000;
             if (summary.includes(term)) score += 200;
             if (content.includes(term)) score += 30;
@@ -3103,7 +3123,7 @@ async function generateBotResponse(userInput) {
     console.log('[Chatbot] Pregunta:', userInput);
     console.log('[Chatbot] Top Matches:', allMatches.slice(0, 5).map(m => `${m.protocol.title} (${m.score})`));
     
-    const hasLocalKey = localStorage.getItem('geminiApiKey_override');
+    const hasLocalKey = safeStorage.getItem('geminiApiKey_override');
     const hasCloudKey = typeof cloud_config !== 'undefined' && cloud_config.geminiApiKey && cloud_config.geminiApiKey.length > 10;
     const hasScriptUrl = typeof cloud_config !== 'undefined' && cloud_config.scriptUrl && cloud_config.scriptUrl.includes('script.google.com');
     const isAiEnabled = hasLocalKey || hasCloudKey || hasScriptUrl;
@@ -3287,7 +3307,7 @@ ${contextText ? `DOCUMENTACIÓN INTERNA DISPONIBLE PARA ${currentHotel.toUpperCa
             // ============================================================
             // ENHANCED MARKDOWN → HTML CONVERSION
             // ============================================================
-            let html = answerText;
+            let html = escapeHtml(answerText);
             
             // Headers
             html = html.replace(/^### (.*?)$/gm, '<h4 style="font-size:0.88rem; font-weight:800; color:#0a6aa1; margin:12px 0 4px; text-transform:uppercase; letter-spacing:0.02em;">$1</h4>');
@@ -3465,27 +3485,11 @@ window.handleChatLinkByKey = (idxKey) => {
     const m = window._chatProtocolIndex && window._chatProtocolIndex[idxKey];
     if (!m) return;
     
-    // Determine if it's a channel or a protocol
-    const p = m.protocol;
-    
-    if (typeof viewHistory !== 'undefined') {
-        viewHistory.push({ type: 'protocol', payload: p });
-    }
-
     if (m.source === 'channel' && m.channelData) {
-        // If it's a channel, load the 2.1 view and scroll to the ID
-        const baseProtocol = protocols.find(pr => pr.section === '2.1' || pr.section === '2.1.0');
-        if (baseProtocol) {
-            loadProtocol(baseProtocol);
-            setTimeout(() => {
-                const el = document.getElementById(m.channelData.id);
-                if (el) el.scrollIntoView({ behavior: 'smooth' });
-            }, 500);
-        } else {
-            loadProtocol(p);
-        }
+        openChannel(m.channelData);
     } else {
-        loadProtocol(p);
+        viewHistory.push({ type: 'protocol', payload: m.protocol });
+        loadProtocol(m.protocol);
     }
 
     const chatbotContainer = document.getElementById('chatbot-container');
@@ -3497,7 +3501,8 @@ window.handleChatLinkByKey = (idxKey) => {
 window.handleChatCategoryClick = (catId) => {
     const CAT_MAP = getCatMap();
     if (CAT_MAP[catId]) {
-        renderFilteredProtocols(catId, CAT_MAP[catId].name);
+        viewHistory.push({ type: 'category', id: catId, name: CAT_MAP[catId].name });
+        renderCategory(CAT_MAP[catId].name, catId);
         if (window.innerWidth < 600) {
             document.getElementById('chatbot-container').style.display = 'none';
         }

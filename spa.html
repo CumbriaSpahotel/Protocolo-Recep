@@ -175,7 +175,7 @@
     <script>
         (function() {
             const ts = Date.now();
-            ['data.js?t=' + ts, 'security.js?t=' + ts].forEach(src => {
+            ['utils.js?t=' + ts, 'data.js?t=' + ts, 'security.js?t=' + ts].forEach(src => {
                 const s = document.createElement('script');
                 s.src = src;
                 s.async = false;
@@ -183,26 +183,26 @@
             });
 
             const themeBtn = document.getElementById('theme-toggle');
-            if (localStorage.getItem('theme') === 'dark') {
+            if (localStorage.getItem('darkMode') === 'true') {
                 document.body.classList.add('dark-mode');
                 themeBtn.innerHTML = '<i class="fas fa-sun"></i>';
             }
             themeBtn.addEventListener('click', () => {
                 document.body.classList.toggle('dark-mode');
                 const isDark = document.body.classList.contains('dark-mode');
-                localStorage.setItem('theme', isDark ? 'dark' : 'light');
+                localStorage.setItem('darkMode', isDark);
                 themeBtn.innerHTML = isDark ? '<i class="fas fa-sun"></i>' : '<i class="fas fa-moon"></i>';
             });
         })();
 
         function initSpaPortal() {
-            if (typeof protocols_data === 'undefined' || typeof window.checkProtocolSecurityGate !== 'function') {
+            if (typeof protocols_data === 'undefined' || typeof window.escapeHtml !== 'function' || typeof window.checkProtocolSecurityGate !== 'function') {
                 setTimeout(initSpaPortal, 80);
                 return;
             }
 
             const spaProtocols = protocols_data
-                .filter(p => (p.source === 'Cumbria Bienestar' || (p.section && (String(p.section) === '5.2' || String(p.section).startsWith('5.2.')))) && p.status !== 'Anulado')
+                .filter(p => (p.source === 'Cumbria Bienestar' || (p.section && (String(p.section) === '5.2' || String(p.section).startsWith('5.2.')))) && p.status !== 'Anulado' && !p.anulado && !p.hidden)
                 .sort((a, b) => String(a.section).localeCompare(String(b.section), undefined, { numeric: true }));
 
             const mainCol = document.getElementById('spa-main-col');
@@ -440,7 +440,11 @@
                 return true;
             }
 
+            // Sección abierta: evita que el cambio de URL la vuelva a pintar y pierda el resaltado
+            let openSection = null;
+
             function renderSpaDashboard() {
+                openSection = null;
                 if (!ensureAuthorized(spaProtocols[0])) return;
                 sidebarCol.style.display = '';
                 if (appWrapper) appWrapper.style.gridTemplateColumns = '';
@@ -523,6 +527,7 @@
                     appWrapper.style.gridTemplateColumns = '1fr';
                     appWrapper.style.padding = '0.85rem 1.5rem';
                 }
+                openSection = String(p.section);
                 location.hash = 'protocol/' + encodeURIComponent(p.section);
                 renderNavAndSidebar(p.section);
 
@@ -541,9 +546,8 @@
 
                 let displayTitle = cleanTitle(p.title);
                 if (highlightText) {
-                    const safe = highlightText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                    content = content.replace(new RegExp(`(?<!<[^>]*>)(${safe})`, 'gi'), '<span class="highlight">$1</span>');
-                    displayTitle = displayTitle.replace(new RegExp(`(${safe})`, 'gi'), '<span class="highlight">$1</span>');
+                    content = highlightHtml(content, highlightText);
+                    displayTitle = highlightHtml(displayTitle, highlightText);
                 }
 
                 const mediaItems = (p.media && p.media.length) ? p.media : [];
@@ -629,25 +633,24 @@
 
             function renderSpaSearch(query) {
                 if (!ensureAuthorized(spaProtocols[0])) return;
-                const q = String(query || '').trim().toLowerCase();
+                const q = String(query || '').trim();
                 if (!q) {
                     renderSpaDashboard();
                     return;
                 }
                 const matches = spaProtocols.filter(sp => {
-                    const hay = (cleanTitle(sp.title) + ' ' + String(sp.content || '').replace(/<[^>]+>/g, ' ')).toLowerCase();
-                    return hay.includes(q);
+                    return matchesSearch(`${sp.section} ${cleanTitle(sp.title)} ${htmlToText(sp.content)}`, q);
                 });
 
                 mainCol.innerHTML = `
                     <div class="quick-access-section">
-                        <h2 class="section-title"><i class="fas fa-search"></i> Resultados para "${query}" (${matches.length})</h2>
+                        <h2 class="section-title"><i class="fas fa-search"></i> Resultados para "${escapeHtml(q)}" (${matches.length})</h2>
                         ${matches.length === 0
                             ? '<div style="background:white; padding:2rem; border-radius:16px; color:#64748b;">No se encontraron procedimientos del Spa que coincidan con tu búsqueda.</div>'
                             : `<div class="quick-access-grid">
                                 ${matches.map(sp => `
                                     <div class="quick-card-wrapper">
-                                        <div class="quick-card" onclick="window.__selectSpaSection('${sp.section}', '${query.replace(/'/g, "\\'")}')">
+                                        <div class="quick-card" onclick="window.__selectSpaSection('${sp.section}', decodeURIComponent('${encodeURIComponent(q).replace(/'/g, '%27')}'))">
                                             <div class="quick-icon"><i class="fas fa-spa"></i></div>
                                             <div class="quick-info">
                                                 <h3>${cleanTitle(sp.title)}</h3>
@@ -684,6 +687,7 @@
                     renderSpaDashboard();
                     return;
                 }
+                if (h === openSection) return;
                 const target = spaProtocols.find(p => String(p.section) === h);
                 if (target) renderSpaProtocol(target);
                 else renderSpaDashboard();

@@ -11,11 +11,17 @@ Este documento mantiene el historial de versión unificada, fechas de actualizac
 
 | Versión Global | Fecha de Actualización | Estado General |
 | :---: | :---: | :---: |
-| **`v1.2.74`** | **23/11/2026** | En producción |
+| **`v1.2.75`** | **31/12/2026** | En producción |
 
 ---
 
 ## 📝 Historial de Modificaciones del Sistema
+
+### [v1.2.75] — 31/12/2026
+- **Módulos Afectados:** Visor General (app.js, index.html), Utilidades comunes (utils.js), Panel Admin (admin.js, admin.html), Backend (server.js), Portal Spa (spa.html), Seguridad (security.js), Datos (data.js), Abrir_Administrador.bat
+- **Tipo de Cambio:** Mejora / Corrección
+- **Detalle de Cambios:**
+  - Guardado seguro: si data.js está dañado se cancela en lugar de sobrescribirlo, escritura atómica y renumerar una sección ya no duplica el protocolo; editar conserva el estado oculto. Seguridad: los enlaces #category ya no muestran contenido sin iniciar sesión, comentarios y respuestas de la IA escapados, la API rechaza peticiones de otras webs y se retira una clave Gemini de scratch/. Visor: funcionan el botón ERRORES, Volver, Atrás y la pestaña activa; búsqueda sin tildes, por varias palabras y sin fallos con símbolos; el chatbot entiende preguntas con signos y solo usa protocolos visibles. Panel: puerto 3001 unificado y sincronización CSV operativa. Spa: respeta ocultos y anulados y comparte el modo oscuro. Corregidos enlaces a localhost y una imagen rota en data.js
 
 ### [v1.2.74] — 23/11/2026
 - **Módulos Afectados:** Protocolos y Canales (data.js), Visor General (app.js)
