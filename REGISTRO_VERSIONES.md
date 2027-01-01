@@ -11,11 +11,17 @@ Este documento mantiene el historial de versión unificada, fechas de actualizac
 
 | Versión Global | Fecha de Actualización | Estado General |
 | :---: | :---: | :---: |
-| **`v1.2.76`** | **01/01/2027** | En producción |
+| **`v1.2.77`** | **01/01/2027** | En producción |
 
 ---
 
 ## 📝 Historial de Modificaciones del Sistema
+
+### [v1.2.77] — 01/01/2027
+- **Módulos Afectados:** Chatbot, Administración, Backend
+- **Tipo de Cambio:** Mejora / Corrección
+- **Detalle de Cambios:**
+  - Chatbot: se sustituye el modelo de IA retirado por Google por uno vigente y se muestran completas las respuestas enviadas en varias partes. La casilla de la clave de IA explica que la clave guardada no se muestra.
 
 ### [v1.2.76] — 01/01/2027
 - **Módulos Afectados:** Administración, Seguridad, Visor

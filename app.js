@@ -3273,7 +3273,8 @@ ${contextText ? `DOCUMENTACIÓN INTERNA DISPONIBLE PARA ${currentHotel.toUpperCa
             
             const candidate = rawData.candidates[0];
             // Handle cases where Gemini returns a candidate with no text (content filtered, off-topic refusal, etc.)
-            const answerTextRaw = candidate?.content?.parts?.[0]?.text;
+            // La respuesta puede llegar repartida en varias partes: se unen todas
+            const answerTextRaw = (candidate?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
             if (!answerTextRaw || !answerTextRaw.trim()) {
                 // If no relevant matches exist either, give a polite off-topic response
                 if (allMatches.length === 0) {
