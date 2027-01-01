@@ -1322,7 +1322,11 @@ var security_config = {
   ],
   "googleClientId": "",
   "microsoftClientId": "",
-  "guestPasses": []
+  "guestPasses": [],
+  "adminKey": {
+    "salt": "5120e265a17b46835c76478b15f8b3f7",
+    "hash": "fb80ebdc9f34761835bdc2768f60381b18eaeaf5bb578be4c36cae6a194f7638"
+  }
 };
 
 var spa_navigation_config = [
