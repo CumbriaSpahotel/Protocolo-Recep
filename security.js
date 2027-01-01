@@ -34,6 +34,34 @@
         };
     }
 
+    // ---- Clave de administrador: solo se guarda su huella (PBKDF2), nunca la clave ----
+    const ADMIN_KEY_ITERATIONS = 600000;
+    const ADMIN_KEY_MIN_LENGTH = 12;
+    // Huella de la clave anterior: abre el panel hasta que se guarde una nueva
+    const LEGACY_ADMIN_KEY = { salt: 'e0ae5cec20a337f62210fff80787f219', hash: '29993cb0515826309f935ca56415935c0474bbefbd564ed30efb56c258c17e2a' };
+
+    async function hashAdminKey(key, saltHex) {
+        const salt = new Uint8Array(saltHex.match(/../g).map(h => parseInt(h, 16)));
+        const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), 'PBKDF2', false, ['deriveBits']);
+        const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ADMIN_KEY_ITERATIONS }, material, 256);
+        return Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function getCustomAdminKey() {
+        const k = ensureSecurityConfig().adminKey;
+        return k && /^[0-9a-f]{32}$/.test(k.salt) && /^[0-9a-f]{64}$/.test(k.hash) ? k : null;
+    }
+
+    async function matchesAdminKey(key, record) {
+        const clean = String(key || '').trim();
+        if (!clean || !record) return false;
+        return (await hashAdminKey(clean, record.salt)) === record.hash;
+    }
+
+    // Usadas por admin.js para proteger el panel en la web publicada
+    window.verifyAdminPanelKey = (key) => matchesAdminKey(key, getCustomAdminKey() || LEGACY_ADMIN_KEY);
+    window.getAdminPanelKeyId = () => (getCustomAdminKey() || LEGACY_ADMIN_KEY).hash;
+
     function ensureSecurityConfig() {
         if (typeof window.security_config === 'undefined' || !window.security_config) {
             window.security_config = getDefaultSecurityConfig();
@@ -414,7 +442,7 @@
         `;
     }
 
-    function loginWithEmailAndKey(emailVal, keyVal, protocolToReload) {
+    async function loginWithEmailAndKey(emailVal, keyVal, protocolToReload) {
         const email = String(emailVal || '').trim().toLowerCase();
         const key = String(keyVal || '').trim();
         if (!email || !email.includes('@')) {
@@ -428,10 +456,15 @@
             return;
         }
         const expectedKey = (rule && rule.accessKey) ? String(rule.accessKey).trim() : '';
-        // El administrador puede entrar con la clave de la regla o con la clave maestra de admin (si existe)
-        const cfg = ensureSecurityConfig();
-        const adminKey = cfg.adminAccessKey ? String(cfg.adminAccessKey).trim() : '';
-        const keyOk = !expectedKey || key === expectedKey || (isAdminEmail(email) && adminKey && key === adminKey);
+        // El administrador puede entrar con la clave de la regla o con su propia clave de administrador
+        let keyOk = !expectedKey || key === expectedKey;
+        if (!keyOk && isAdminEmail(email)) {
+            try {
+                keyOk = await matchesAdminKey(key, getCustomAdminKey());
+            } catch (e) {
+                console.error('No se pudo comprobar la clave de administrador:', e);
+            }
+        }
         if (!keyOk) {
             showAuthError('La clave de acceso es incorrecta.');
             return;
@@ -641,6 +674,16 @@
                             <input type="email" id="sec-admin-new-admin" placeholder="Añadir correo administrador..." style="flex:1; padding:7px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.84rem;">
                             <button type="button" class="btn-secondary" style="padding:7px 12px; font-size:0.82rem;" onclick="window.__secAdminAddAdmin()">+ Admin</button>
                         </div>
+                        <div style="border-top:1px dashed #e2e8f0; margin-top:14px; padding-top:14px;">
+                            <label for="sec-admin-key-1" style="display:block; font-size:0.84rem; font-weight:700; color:#475569; margin-bottom:4px;">🔑 Cambiar la clave de administrador</label>
+                            <p style="font-size:0.8rem; color:#64748b; margin:0 0 8px;">${getCustomAdminKey() ? '✅ Ya hay una clave propia guardada.' : '⚠️ Sigue activa la clave antigua.'} Abre este panel en la web, y Recepción y Spa con un correo de administrador.</p>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <input type="password" id="sec-admin-key-1" autocomplete="new-password" placeholder="Clave nueva (mínimo ${ADMIN_KEY_MIN_LENGTH} caracteres)" style="flex:1; min-width:170px; padding:7px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.84rem;">
+                                <input type="password" id="sec-admin-key-2" autocomplete="new-password" aria-label="Repite la clave nueva" placeholder="Repite la clave" style="flex:1; min-width:170px; padding:7px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.84rem;">
+                                <button type="button" class="btn-primary" style="padding:7px 12px; font-size:0.82rem;" onclick="window.__secAdminSaveAdminKey()">Guardar clave</button>
+                            </div>
+                            <p style="font-size:0.78rem; color:#64748b; margin:8px 0 0;">Se guarda cifrada y no se puede volver a ver: apúntala. Después pulsa <strong>Publicar en GitHub</strong> para que valga en la web.</p>
+                        </div>
                     </div>
 
                     <div style="background:white; border:1px solid #e2e8f0; border-radius:12px; padding:20px;">
@@ -763,6 +806,23 @@
         if (!val || !val.includes('@')) return;
         const cfg = ensureSecurityConfig();
         if (!cfg.adminEmails.includes(val)) cfg.adminEmails.push(val);
+        window.renderSecurityAdminTab();
+        saveSecurityToAdminServer();
+    };
+    window.__secAdminSaveAdminKey = async () => {
+        const key = document.getElementById('sec-admin-key-1').value.trim();
+        const repeat = document.getElementById('sec-admin-key-2').value.trim();
+        if (key.length < ADMIN_KEY_MIN_LENGTH) return alert(`La clave debe tener al menos ${ADMIN_KEY_MIN_LENGTH} caracteres.`);
+        if (key !== repeat) return alert('Las dos claves no coinciden. Escríbelas de nuevo.');
+        const cfg = ensureSecurityConfig();
+        if (cfg.rules.some(r => String(r.accessKey || '').trim() === key)) return alert('Esa clave ya se usa en una sección. Elige otra distinta.');
+        try {
+            const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+            cfg.adminKey = { salt, hash: await hashAdminKey(key, salt) };
+        } catch (e) {
+            console.error(e);
+            return alert('Este navegador no permite cifrar la clave aquí. Abre el panel con Abrir_Administrador.bat (http://localhost:3001/admin.html).');
+        }
         window.renderSecurityAdminTab();
         saveSecurityToAdminServer();
     };

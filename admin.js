@@ -429,24 +429,30 @@ let _replyTargetId = null;
         return;
     }
 
-    let storedPass = null;
+    const reject = () => { window.location.href = 'index.html'; };
+    const keyId = window.getAdminPanelKeyId();
     try {
-        storedPass = sessionStorage.getItem('adminAuth');
+        if (sessionStorage.getItem('adminAuth') === keyId) return;
     } catch (e) {
         console.warn("Storage bloqueado por política de seguridad del navegador.");
     }
 
-    if (storedPass !== 'Recp2026') {
-        const pass = prompt('Introduce la clave de administrador:');
-        if (pass === 'Recp2026') {
-            try {
-                sessionStorage.setItem('adminAuth', 'Recp2026');
-            } catch(e) {}
-        } else {
+    // El panel queda oculto hasta comprobar la clave
+    document.documentElement.style.visibility = 'hidden';
+    const pass = prompt('Introduce la clave de administrador:');
+    if (pass === null) return reject();
+    window.verifyAdminPanelKey(pass).then(ok => {
+        if (!ok) {
             alert('Acceso denegado');
-            window.location.href = 'index.html';
+            return reject();
         }
-    }
+        try { sessionStorage.setItem('adminAuth', keyId); } catch (e) {}
+        document.documentElement.style.visibility = '';
+    }).catch(err => {
+        console.error(err);
+        alert('No se pudo comprobar la clave en este navegador.');
+        reject();
+    });
 })();
 
 // Sorting state

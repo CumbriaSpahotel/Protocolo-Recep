@@ -11,11 +11,17 @@ Este documento mantiene el historial de versión unificada, fechas de actualizac
 
 | Versión Global | Fecha de Actualización | Estado General |
 | :---: | :---: | :---: |
-| **`v1.2.75`** | **31/12/2026** | En producción |
+| **`v1.2.76`** | **01/01/2027** | En producción |
 
 ---
 
 ## 📝 Historial de Modificaciones del Sistema
+
+### [v1.2.76] — 01/01/2027
+- **Módulos Afectados:** Administración, Seguridad, Visor
+- **Tipo de Cambio:** Mejora / Corrección
+- **Detalle de Cambios:**
+  - Nueva casilla en Seguridad y Accesos para cambiar la clave de administrador. Se guarda solo su huella cifrada y la clave anterior deja de estar escrita en el código. La clave se pide una sola vez, al abrir el panel en la web.
 
 ### [v1.2.75] — 31/12/2026
 - **Módulos Afectados:** Visor General (app.js, index.html), Utilidades comunes (utils.js), Panel Admin (admin.js, admin.html), Backend (server.js), Portal Spa (spa.html), Seguridad (security.js), Datos (data.js), Abrir_Administrador.bat

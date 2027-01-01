@@ -476,22 +476,8 @@ function initApp() {
     // Admin Access Protection
     const adminBtn = document.getElementById('admin-access');
     if (adminBtn) {
-        adminBtn.addEventListener('click', () => {
-            const isLocal = window.location.hostname === 'localhost' || 
-                            window.location.hostname === '127.0.0.1' || 
-                            window.location.protocol === 'file:';
-            if (isLocal) {
-                window.location.href = 'admin.html';
-                return;
-            }
-
-            const pass = prompt('Introduce la clave de acceso:');
-            if (pass === 'Recp2026') {
-                window.location.href = 'admin.html';
-            } else if (pass !== null) {
-                alert('Clave incorrecta');
-            }
-        });
+        // admin.html pide la clave; aquí solo se abre el panel
+        adminBtn.addEventListener('click', () => { window.location.href = 'admin.html'; });
     }
 
     // Sticky Retractable Header Logic
