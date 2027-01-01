@@ -3224,7 +3224,7 @@ ${contextText ? `DOCUMENTACIÓN INTERNA DISPONIBLE PARA ${currentHotel.toUpperCa
                     // The API key is stored securely in Script Properties (never public)
                     // NOTE: Using text/plain to avoid CORS preflight (OPTIONS) which Apps Script blocks
                     // ============================================================
-                    const scriptUrl = (typeof cloud_config !== 'undefined' && cloud_config.scriptUrl) ? cloud_config.scriptUrl : null;
+                    const scriptUrl = (typeof cloud_config !== 'undefined') ? (cloud_config.aiScriptUrl || cloud_config.scriptUrl || null) : null;
                     if (scriptUrl) {
                         console.log('[Chatbot] Usando Google Apps Script como proxy de IA. URL:', scriptUrl);
                         const scriptRes = await fetch(scriptUrl, {

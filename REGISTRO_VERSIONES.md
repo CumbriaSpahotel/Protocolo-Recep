@@ -11,11 +11,17 @@ Este documento mantiene el historial de versión unificada, fechas de actualizac
 
 | Versión Global | Fecha de Actualización | Estado General |
 | :---: | :---: | :---: |
-| **`v1.2.77`** | **01/01/2027** | En producción |
+| **`v1.2.78`** | **01/01/2027** | En producción |
 
 ---
 
 ## 📝 Historial de Modificaciones del Sistema
+
+### [v1.2.78] — 01/01/2027
+- **Módulos Afectados:** Chatbot, Apps Script
+- **Tipo de Cambio:** Mejora / Corrección
+- **Detalle de Cambios:**
+  - Chatbot de la web pública activado con un script de Google independiente (no toca los comentarios): clave fuera del código, límites de uso y respuestas solo sobre los protocolos del hotel. Su dirección está en cloud_config.aiScriptUrl.
 
 ### [v1.2.77] — 01/01/2027
 - **Módulos Afectados:** Chatbot, Administración, Backend
